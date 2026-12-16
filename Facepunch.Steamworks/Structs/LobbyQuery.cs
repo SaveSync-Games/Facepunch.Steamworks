@@ -228,7 +228,7 @@ namespace Steamworks.Data
 		/// How long to wait for Steam's answer before treating the request as failed, in case a result is
 		/// lost anyway. A request normally answers in well under a second.
 		/// </summary>
-		static readonly TimeSpan requestTimeout = TimeSpan.FromSeconds( 10 );
+		static readonly TimeSpan requestTimeout = TimeSpan.FromSeconds( 20 );
 
 		/// <summary>
 		/// Run the query, get the matching lobbies. Null when none match, the request failed, or Steam
