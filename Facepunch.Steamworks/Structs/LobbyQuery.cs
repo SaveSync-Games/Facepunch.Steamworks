@@ -1,4 +1,6 @@
-﻿using System.Threading.Tasks;
+﻿using System;
+using System.Threading;
+using System.Threading.Tasks;
 using System.Collections.Generic;
 
 namespace Steamworks.Data
@@ -215,26 +217,57 @@ namespace Steamworks.Data
 		}
 
 		/// <summary>
-		/// Run the query, get the matching lobbies
+		/// Steam runs one lobby list request at a time. A new RequestLobbyList cancels the one still in
+		/// flight, and Steam never posts a result for the cancelled call, so awaiting it would never return.
+		/// The filters and the result list (GetLobbyByIndex) are client-wide state too. So requests take
+		/// turns here, from setting the filters to reading the results.
+		/// </summary>
+		static readonly SemaphoreSlim requestGate = new SemaphoreSlim( 1, 1 );
+
+		/// <summary>
+		/// How long to wait for Steam's answer before treating the request as failed, in case a result is
+		/// lost anyway. A request normally answers in well under a second.
+		/// </summary>
+		static readonly TimeSpan requestTimeout = TimeSpan.FromSeconds( 10 );
+
+		/// <summary>
+		/// Run the query, get the matching lobbies. Null when none match, the request failed, or Steam
+		/// didn't answer in time. Requests made at once run one after another.
 		/// </summary>
 		public async Task<Lobby[]> RequestAsync()
 		{
-			ApplyFilters();
-
-			LobbyMatchList_t? list = await SteamMatchmaking.Internal.RequestLobbyList();
-			if ( !list.HasValue || list.Value.LobbiesMatching == 0 )
+			await requestGate.WaitAsync();
+			try
 			{
-				return null;
+				ApplyFilters();
+
+				var request = Request();
+				if ( await Task.WhenAny( request, Task.Delay( requestTimeout ) ) != request )
+				{
+					return null;
+				}
+
+				LobbyMatchList_t? list = request.Result;
+				if ( !list.HasValue || list.Value.LobbiesMatching == 0 )
+				{
+					return null;
+				}
+
+				Lobby[] lobbies = new Lobby[list.Value.LobbiesMatching];
+
+				for ( int i = 0; i < list.Value.LobbiesMatching; i++ )
+				{
+					lobbies[i] = new Lobby { Id = SteamMatchmaking.Internal.GetLobbyByIndex( i ) };
+				}
+
+				return lobbies;
 			}
-
-			Lobby[] lobbies = new Lobby[list.Value.LobbiesMatching];
-
-			for ( int i = 0; i < list.Value.LobbiesMatching; i++ )
+			finally
 			{
-				lobbies[i] = new Lobby { Id = SteamMatchmaking.Internal.GetLobbyByIndex( i ) };
+				requestGate.Release();
 			}
-
-			return lobbies;
 		}
+
+		static async Task<LobbyMatchList_t?> Request() => await SteamMatchmaking.Internal.RequestLobbyList();
 	}
 }
